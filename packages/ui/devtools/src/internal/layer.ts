@@ -270,8 +270,12 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
                 painting = true
                 return root.pause(state)
               })),
+              // A failed paint still raises for a popover opened during it.
               Effect.ensuring(Effect.sync(() => {
                 painting = false
+                if (!raiseAfterPaint) return
+                raiseAfterPaint = false
+                raisePanel()
               })),
               Effect.map((painted) => {
                 paused = {
@@ -285,10 +289,6 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
                   }
                 }
                 changed()
-                if (raiseAfterPaint) {
-                  raiseAfterPaint = false
-                  raisePanel()
-                }
                 return painted
               })
             )
