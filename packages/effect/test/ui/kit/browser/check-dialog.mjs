@@ -4,6 +4,33 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
   page.on("pageerror", (error) => failures.push("page error " + String(error)))
 
+  // The dialog moves focus into its popup on its first frame, taking it back
+  // from anything focused sooner, so checks that move focus wait for it.
+  const opened = async (query = "") => {
+    await page.goto(url + "dialog.html" + query)
+    return page.waitForFunction(() => {
+      const root = shadow ?? document
+      const input = root.querySelector("[data-dialog-portal] input")
+      return input !== null && root.activeElement === input && input
+    })
+  }
+  const reaches = (state) =>
+    page.waitForFunction(state, null, { timeout: 2000 }).then(
+      () => true,
+      () => false
+    )
+  // The typing that follows reports a dialog that doesn't take focus back.
+  const refocuses = (element) =>
+    page.waitForFunction(
+      (element) => element.getRootNode().activeElement === element,
+      element,
+      { timeout: 2000 }
+    ).catch(() => {})
+  const closes = () =>
+    reaches(() =>
+      (shadow ?? document).querySelector("[data-dialog-portal]") === null
+    )
+
   await page.goto(url + "dialog.html")
   const visible = await page.getByRole("dialog").waitFor({
     state: "visible",
@@ -16,8 +43,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   )
 
   for (const query of ["", "?shadow"]) {
-    await page.goto(url + "dialog.html" + query)
-    await page.locator("[data-dialog-portal] input").focus()
+    await opened(query)
     await page.evaluate(() => (document.getElementById("root").tabIndex = -1))
     await page.mouse.move(400, 300)
     await page.mouse.down()
@@ -25,13 +51,12 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       (shadow ?? document).activeElement?.localName ?? null
     )
     await page.mouse.up()
-    await page.waitForTimeout(100)
-    const open = await page.locator("[data-dialog-portal]").count()
+    const closed = await closes()
     expect(
-      held === "input" && open === 0,
+      held === "input" && closed,
       "A press outside a modal dialog's popup leaves focus in it, then closes it" +
         query,
-      { held, open }
+      { held, closed }
     )
   }
 
@@ -39,8 +64,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   await page.goto(url + "dialog.html?holdExit")
   await page.locator("[data-dialog-portal] input").waitFor()
   await page.keyboard.press("Escape")
-  await page.waitForTimeout(100)
-  const hit = await page.evaluate(() => {
+  const hit = await reaches(() => {
     const input = document.querySelector("[data-dialog-portal] input")
     const { x, y } = input.getBoundingClientRect()
     return document.elementFromPoint(x + 1, y + 1).closest(
@@ -51,8 +75,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   expect(hit, "A press passes through an exiting dialog to the page", hit)
 
   // A modal takes focus back from its host, so this needs trap-focus.
-  await page.goto(url + "dialog.html?shadow&trapFocus")
-  await page.locator("[data-dialog-portal] input").waitFor()
+  await opened("?shadow&trapFocus")
   const onHost = await page.evaluate(() => {
     const host = document.getElementById("root")
     host.tabIndex = 0
@@ -60,18 +83,16 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     return host.shadowRoot.activeElement === null
   })
   await page.keyboard.press("Escape")
-  await page.waitForTimeout(100)
-  const openAfterEscape = await page.locator("[data-dialog-portal]").count()
+  const closedByEscape = await closes()
   expect(
-    onHost && openAfterEscape === 0,
+    onHost && closedByEscape,
     "Escape closes a trap-focus dialog while its shadow host has focus",
-    { onHost, openAfterEscape }
+    { onHost, closedByEscape }
   )
 
   // Keys typed after an iframe shown above the modal takes focus stay in the
   // dialog, as the iframe's own document sends the dialog no focus events.
-  await page.goto(url + "dialog.html")
-  await page.locator("[data-dialog-portal] input").waitFor()
+  await opened()
   await page.evaluate(async () => {
     const frame = document.createElement("iframe")
     frame.popover = "manual"
@@ -84,7 +105,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     document.querySelector("[data-dialog-portal] input").focus()
     frame.contentDocument.getElementById("f").focus()
   })
-  await page.waitForTimeout(50)
+  await refocuses(await page.$("[data-dialog-portal] input"))
   await page.keyboard.type("test")
   const typed = await page.evaluate(() => ({
     frame: document.querySelector("iframe").contentDocument.getElementById("f")
@@ -127,15 +148,11 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
         { src: "data:text/html,<input>" },
         async () => {
           await focus("above")
-          await page.waitForTimeout(50)
         }
       ]
     ]
   ) {
-    await page.goto(url + "dialog.html" + query)
-    const field = await page.waitForFunction(() =>
-      (shadow ?? document).querySelector("[data-dialog-portal] input")
-    )
+    const field = await opened(query)
     await field.evaluate(async (field, source) => {
       const add = (parent, name) =>
         new Promise((resolve) => {
@@ -155,6 +172,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     await focus("inside")
     await page.keyboard.type("in")
     await move(field)
+    await refocuses(field)
     await page.keyboard.type("test")
     const moved = {
       inside: await input("inside").inputValue(),
@@ -173,10 +191,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   // A modal's page is inert, so the layer above can only take focus with
   // trap-focus.
   const aboveInClosedRoot = async () => {
-    await page.goto(url + "dialog.html?shadow=closed&trapFocus")
-    await page.waitForFunction(() =>
-      shadow.querySelector("[data-dialog-portal] input") !== null
-    )
+    await opened("?shadow=closed&trapFocus")
     await page.evaluate(() => {
       const above = shadow.appendChild(document.createElement("button"))
       above.popover = "manual"
@@ -184,9 +199,6 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       above.focus()
     })
   }
-  const open = () =>
-    page.evaluate(() => shadow.querySelector("[data-dialog-portal]") !== null)
-
   // A keydown sent while Escape bubbles leaves Escape handled once.
   await aboveInClosedRoot()
   await page.evaluate(() => {
@@ -200,13 +212,22 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
         })
       )
     }, { once: true })
+    // The dialog prevents an Escape it takes, so one that reaches the window
+    // unprevented was left to the layer above.
+    addEventListener("keydown", (event) => {
+      if (event.key === "Escape") globalThis.escaped = event.defaultPrevented
+    })
   })
   await page.keyboard.press("Escape")
-  await page.waitForTimeout(100)
+  await page.waitForFunction(() => "escaped" in globalThis)
+  const kept = await page.evaluate(() => ({
+    prevented: escaped,
+    open: shadow.querySelector("[data-dialog-portal]") !== null
+  }))
   expect(
-    await open(),
+    !kept.prevented && kept.open,
     "Escape on a layer above a dialog in a closed root keeps it open",
-    false
+    kept
   )
 
   // An Escape stopped at the host, then sent again from the host itself.
@@ -225,28 +246,23 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     shadow.querySelector("button[popover]").dispatchEvent(escape)
     host.dispatchEvent(escape)
   })
-  await page.waitForTimeout(100)
   expect(
-    !(await open()),
+    await closes(),
     "Escape sent again from a closed root's host closes the dialog",
-    true
+    false
   )
 
-  await page.goto(url + "dialog.html?shadow=closed&trapFocus")
-  await page.waitForFunction(() =>
-    shadow.querySelector("[data-dialog-portal] input") !== null
-  )
+  await opened("?shadow=closed&trapFocus")
   const onHostBox = await page.evaluate(() => {
     const host = document.getElementById("root")
     host.style.cssText = "display:block;padding-top:300px;min-height:500px"
     return shadow.elementFromPoint(400, 400) === host
   })
   await page.mouse.click(400, 400)
-  await page.waitForTimeout(100)
-  const pressedOpen = await open()
+  const pressClosed = await closes()
   expect(
-    onHostBox && !pressedOpen,
+    onHostBox && pressClosed,
     "A press on a closed root's host closes a trap-focus dialog",
-    { onHostBox, pressedOpen }
+    { onHostBox, pressClosed }
   )
 }, { root: import.meta.dirname })
