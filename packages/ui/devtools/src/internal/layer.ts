@@ -171,8 +171,8 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
         readonly root: BrowserHost.Controllable
         readonly at: Control.Paused
       } | undefined
-      // A copy shows its covers after its popovers, in its shadow root where
-      // their `toggle` doesn't reach the panel, so a raise waits for the paint.
+      // Defer raises until the copy's covers appear; their shadow-root toggles
+      // cannot trigger a later raise.
       let painting = false
       let raiseAfterPaint = false
       let raisePanel = () => {}
@@ -267,9 +267,9 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
           return (paused === undefined || paused.root === root
             ? Effect.void
             : unpause).pipe(
-              // Lazy, so a `pause` that throws still reaches the finalizer.
+              // Defer the call so cleanup also runs if `pause` throws synchronously.
               Effect.andThen(() => root.pause(state)),
-              // A failed paint still raises for a popover opened during it.
+              // Consume pending raises even on failure, before another paint starts.
               Effect.ensuring(Effect.sync(() => {
                 painting = false
                 if (!raiseAfterPaint) return

@@ -4,8 +4,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
   page.on("pageerror", (error) => failures.push("page error " + String(error)))
 
-  // The dialog moves focus into its popup on its first frame, taking it back
-  // from anything focused sooner, so checks that move focus wait for it.
+  // Wait for the dialog's initial focus so it cannot override the check's focus.
   const opened = async (query = "") => {
     await page.goto(url + "dialog.html" + query)
     return page.waitForFunction(() => {
@@ -19,7 +18,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       () => true,
       () => false
     )
-  // The typing that follows reports a dialog that doesn't take focus back.
+  // If focus never returns, the typing assertions below report the failure.
   const refocuses = (element) =>
     reaches(
       (element) => element.getRootNode().activeElement === element,
@@ -208,8 +207,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
         })
       )
     }, { once: true })
-    // The dialog prevents an Escape it takes, so one that reaches the window
-    // unprevented was left to the layer above.
+    // An unprevented Escape at the window confirms the dialog left it to the layer above.
     addEventListener("keydown", (event) => {
       if (event.key === "Escape") globalThis.escaped = event.defaultPrevented
     })

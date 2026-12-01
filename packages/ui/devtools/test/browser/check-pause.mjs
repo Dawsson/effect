@@ -1,6 +1,5 @@
 import { run } from "./run.mts"
 
-// `nextFrame` reads the scene after the next animation frame.
 const scene = (page, nextFrame = false) =>
   page.evaluate(async (nextFrame) => {
     if (nextFrame) await new Promise(requestAnimationFrame)
@@ -69,8 +68,7 @@ const scene = (page, nextFrame = false) =>
 await run("pause", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   page.on("pageerror", (error) => failures.push("page error " + String(error)))
-  // The copy, its popovers and the panel's frame settle over a few frames, so
-  // read the scene each frame until every check holds or time runs out.
+  // The copy, its popovers and the panel's frame can settle on different frames.
   const settled = async (checks, detail = (read) => read) => {
     const end = Date.now() + 2_000
     const entries = Object.entries(checks)
@@ -123,7 +121,7 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   await frame.getByRole("button", { name: "Close the inspector" }).click()
   await frame.getByRole("button", { name: "Open the Effect UI inspector" })
     .waitFor()
-  // The frame shrinks to the launcher a frame after the panel closes.
+  // ResizeObserver shrinks the frame after the panel closes.
   await settled({
     "with the panel closed, the copy, its dialog and its menu show not-allowed and the launcher keeps its cursors":
       (collapsed) =>
