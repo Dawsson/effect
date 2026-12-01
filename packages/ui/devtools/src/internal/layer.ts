@@ -267,7 +267,8 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
           return (paused === undefined || paused.root === root
             ? Effect.void
             : unpause).pipe(
-              Effect.andThen(root.pause(state)),
+              // Lazy, so a `pause` that throws still reaches the finalizer.
+              Effect.andThen(() => root.pause(state)),
               // A failed paint still raises for a popover opened during it.
               Effect.ensuring(Effect.sync(() => {
                 painting = false
