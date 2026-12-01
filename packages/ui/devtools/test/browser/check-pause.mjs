@@ -1,7 +1,9 @@
 import { run } from "./run.mts"
 
-const scene = (page) =>
-  page.evaluate(() => {
+// `nextFrame` reads the scene after the next animation frame.
+const scene = (page, nextFrame = false) =>
+  page.evaluate(async (nextFrame) => {
+    if (nextFrame) await new Promise(requestAnimationFrame)
     const live = document.getElementById("root")
     const copy = live.nextElementSibling?.shadowRoot
       ? live.nextElementSibling
@@ -62,24 +64,21 @@ const scene = (page) =>
         (copy?.shadowRoot.querySelectorAll("[inert]").length ?? 0),
       blocked: document.querySelector(":modal") !== null
     }
-  })
+  }, nextFrame)
 
 await run("pause", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   page.on("pageerror", (error) => failures.push("page error " + String(error)))
   // The copy, its popovers and the panel's frame settle over a few frames, so
   // read the scene each frame until every check holds or time runs out.
-  const settled = async (checks) => {
+  const settled = async (checks, detail = (read) => read) => {
     const end = Date.now() + 2_000
+    const entries = Object.entries(checks)
     let read = await scene(page)
-    while (!checks.every(([ok]) => ok(read)) && Date.now() < end) {
-      await page.evaluate(() => new Promise(requestAnimationFrame))
-      read = await scene(page)
+    while (!entries.every(([, ok]) => ok(read)) && Date.now() < end) {
+      read = await scene(page, true)
     }
-    for (const [ok, what, detail = (read) => read] of checks) {
-      expect(ok(read), what, detail(read))
-    }
-    return read
+    for (const [what, ok] of entries) expect(ok(read), what, detail(read))
   }
   await page.goto(url + "pause.html")
   await page.waitForSelector("body[data-ready]", { state: "attached" })
@@ -109,38 +108,24 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   await frame.getByRole("button", { name: "Resume the live page" }).waitFor()
   await frame.locator(".row-button", { hasText: "ClickedOpenDialog" }).first()
     .click()
-  await settled([
-    [
-      (paused) => !paused.liveShown && paused.copy?.count === "Count 1",
-      "the copy shows the entry while live is hidden"
-    ],
-    [
-      (paused) =>
-        paused.copy?.dialog.popover === true && !paused.copy.dialog.modal,
-      "the copy's modal dialog shows as a manual popover, not as a modal",
-      (paused) => paused.copy
-    ],
-    [
-      (paused) => paused.copy?.menu === true,
-      "the copy's popover shows",
-      (paused) => paused.copy
-    ],
-    [
-      (paused) => !paused.blocked && paused.inert === 1,
-      "nothing is a modal and only the copy's content is inert"
-    ],
-    [
-      (paused) => paused.frameInTopLayer && paused.panelOnTop,
-      "the panel stays above the copy's dialog"
-    ]
-  ])
+  await settled({
+    "the copy shows the entry while live is hidden": (paused) =>
+      !paused.liveShown && paused.copy?.count === "Count 1",
+    "the copy's modal dialog shows as a manual popover, not as a modal": (paused) =>
+      paused.copy?.dialog.popover === true && !paused.copy.dialog.modal,
+    "the copy's popover shows": (paused) => paused.copy?.menu === true,
+    "nothing is a modal and only the copy's content is inert": (paused) =>
+      !paused.blocked && paused.inert === 1,
+    "the panel stays above the copy's dialog": (paused) =>
+      paused.frameInTopLayer && paused.panelOnTop
+  })
 
   await frame.getByRole("button", { name: "Close the inspector" }).click()
   await frame.getByRole("button", { name: "Open the Effect UI inspector" })
     .waitFor()
   // The frame shrinks to the launcher a frame after the panel closes.
-  await settled([
-    [
+  await settled({
+    "with the panel closed, the copy, its dialog and its menu show not-allowed and the launcher keeps its cursors":
       (collapsed) =>
         JSON.stringify(collapsed.cursors.slice(0, 3)) ===
           JSON.stringify([
@@ -149,19 +134,14 @@ await run("pause", async ({ browser, expect, failures, url }) => {
             "cover not-allowed"
           ]) &&
         collapsed.cursors[3].startsWith("frame "),
-      "with the panel closed, the copy, its dialog and its menu show not-allowed and the launcher keeps its cursors"
-    ]
-  ])
+    "closing the panel keeps the page paused": (collapsed) =>
+      collapsed.copy !== null
+  })
   const badge = await frame.locator(".launch .paused-label").textContent()
   expect(
     /^Paused at #\d+$/.test(badge ?? ""),
     "the closed launcher shows Paused",
     badge
-  )
-  expect(
-    (await scene(page)).copy !== null,
-    "closing the panel keeps the page paused",
-    null
   )
 
   await frame.locator(".launch").getByRole("button", {
@@ -172,20 +152,13 @@ await run("pause", async ({ browser, expect, failures, url }) => {
     timeout: 2_000
   }).then(() => true, () => false)
   expect(cleared, "Resume clears the launcher's badge", null)
-  await settled([
-    [
-      (resumed) =>
-        JSON.stringify(resumed.styles) === JSON.stringify(before.styles) &&
-        resumed.cursors[0] === "button default",
-      "Resume leaves no cursor style behind",
-      (resumed) => ({ resumed, before: before.styles })
-    ],
-    [
-      (resumed) =>
-        resumed.copy === null && resumed.inert === 0 && resumed.liveShown,
-      "Resume restores the live root"
-    ]
-  ])
+  await settled({
+    "Resume leaves no cursor style behind": (resumed) =>
+      JSON.stringify(resumed.styles) === JSON.stringify(before.styles) &&
+      resumed.cursors[0] === "button default",
+    "Resume restores the live root": (resumed) =>
+      resumed.copy === null && resumed.inert === 0 && resumed.liveShown
+  }, (resumed) => ({ resumed, before: before.styles }))
 
   await page.getByRole("button", { name: "Count 2" }).click({ timeout: 5_000 })
   await page.getByRole("button", { name: "Count 3" }).waitFor({

@@ -263,13 +263,11 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
           const root = roots.get(session)
           const state = history.at(session, seq)
           if (root === undefined || state === undefined) return Effect.undefined
+          painting = true
           return (paused === undefined || paused.root === root
             ? Effect.void
             : unpause).pipe(
-              Effect.andThen(Effect.suspend(() => {
-                painting = true
-                return root.pause(state)
-              })),
+              Effect.andThen(root.pause(state)),
               // A failed paint still raises for a popover opened during it.
               Effect.ensuring(Effect.sync(() => {
                 painting = false

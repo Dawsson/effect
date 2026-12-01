@@ -14,18 +14,17 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       return input !== null && root.activeElement === input && input
     })
   }
-  const reaches = (state) =>
-    page.waitForFunction(state, null, { timeout: 2000 }).then(
+  const reaches = (state, arg) =>
+    page.waitForFunction(state, arg, { timeout: 2000 }).then(
       () => true,
       () => false
     )
   // The typing that follows reports a dialog that doesn't take focus back.
   const refocuses = (element) =>
-    page.waitForFunction(
+    reaches(
       (element) => element.getRootNode().activeElement === element,
-      element,
-      { timeout: 2000 }
-    ).catch(() => {})
+      element
+    )
   const closes = () =>
     reaches(() =>
       (shadow ?? document).querySelector("[data-dialog-portal]") === null
@@ -61,8 +60,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   }
 
   // An exiting dialog is inert, so its portal leaves the page pressable.
-  await page.goto(url + "dialog.html?holdExit")
-  await page.locator("[data-dialog-portal] input").waitFor()
+  await opened("?holdExit")
   await page.keyboard.press("Escape")
   const hit = await reaches(() => {
     const input = document.querySelector("[data-dialog-portal] input")
@@ -92,7 +90,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
 
   // Keys typed after an iframe shown above the modal takes focus stay in the
   // dialog, as the iframe's own document sends the dialog no focus events.
-  await opened()
+  const focused = await opened()
   await page.evaluate(async () => {
     const frame = document.createElement("iframe")
     frame.popover = "manual"
@@ -105,7 +103,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     document.querySelector("[data-dialog-portal] input").focus()
     frame.contentDocument.getElementById("f").focus()
   })
-  await refocuses(await page.$("[data-dialog-portal] input"))
+  await refocuses(focused)
   await page.keyboard.type("test")
   const typed = await page.evaluate(() => ({
     frame: document.querySelector("iframe").contentDocument.getElementById("f")
@@ -146,9 +144,7 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
         "another origin, with the dialog in a closed root",
         "?shadow=closed",
         { src: "data:text/html,<input>" },
-        async () => {
-          await focus("above")
-        }
+        () => focus("above")
       ]
     ]
   ) {
